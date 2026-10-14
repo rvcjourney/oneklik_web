@@ -20,6 +20,7 @@ import { Search } from "react-bootstrap-icons";
 import AppLayout from "../components/AppLayout";
 import TagInput from "../components/TagInput";
 import ClampedNumberInput from "../components/ClampedNumberInput";
+import AiSearchSummary, { type AiSearchHandoff, type AiSearchSummaryData } from "../components/AiSearchSummary";
 import { apiPost } from "../lib/api";
 import { supabase } from "../lib/supabaseClient";
 import { useAuth } from "../lib/AuthProvider";
@@ -91,8 +92,6 @@ export default function PeopleSearchPage() {
   const [locations, setLocations] = useSessionStorageState<string[]>("peopleSearch.locations", []);
   const [countPerCompany, setCountPerCompany] = useSessionStorageState("peopleSearch.countPerCompany", 10);
 
-  const [aiMode, setAiMode] = useSessionStorageState("peopleSearch.aiMode", false);
-  const [sentence, setSentence] = useSessionStorageState("peopleSearch.sentence", "");
 
   const [people, setPeople] = useSessionStorageState<Person[]>("peopleSearch.people", []);
   const [hasSearched, setHasSearched] = useSessionStorageState("peopleSearch.hasSearched", false);
@@ -101,12 +100,20 @@ export default function PeopleSearchPage() {
 
   const [prefillNotice, setPrefillNotice] = useState<string | null>(null);
 
-  // Consumes companies handed over from Company Search's "Search the people"
-  // button (router state), then clears the state so back/refresh doesn't
-  // silently re-apply it.
+  // Consumes router state handed over from another page, then clears it so
+  // back/refresh doesn't silently re-apply it: companies from Company
+  // Search's "Search the people" button, or results from the AI Search page
+  // (already searched and billed there).
+  const [aiSummary, setAiSummary] = useState<AiSearchSummaryData | null>(null);
   useEffect(() => {
-    const incoming = (location.state as { domains?: string[] } | null)?.domains;
-    if (incoming && incoming.length > 0) {
+    const state = location.state as ({ domains?: string[] } & Partial<AiSearchHandoff<Person>>) | null;
+    const incoming = state?.domains;
+    if (state?.aiResult) {
+      setPeople(state.aiResult.rows);
+      setHasSearched(true);
+      setAiSummary(state.aiResult.summary);
+      navigate(location.pathname, { replace: true, state: null });
+    } else if (incoming && incoming.length > 0) {
       setDomains(incoming);
       setPrefillNotice(
         `Showing people for ${incoming.length} compan${incoming.length === 1 ? "y" : "ies"} from your last company search.`,
@@ -161,7 +168,6 @@ export default function PeopleSearchPage() {
     setJobTitles([]);
     setLocations([]);
     setCountPerCompany(10);
-    setSentence("");
     setError(null);
   }
 
@@ -191,27 +197,6 @@ export default function PeopleSearchPage() {
       setNotFoundPhoneRows(new Set());
     } catch (err) {
       setError(err instanceof Error ? err.message : "Search failed");
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  async function handleAiSearch(e: FormEvent) {
-    e.preventDefault();
-    if (!sentence.trim() || revealBusy) return;
-    setLoading(true);
-    setError(null);
-    setSaved(false);
-    try {
-      const result = await apiPost<{ people: Person[] }>("/api/hv/people-search-ai", {
-        sentence: sentence.trim(),
-      });
-      setPeople(result.people);
-      setHasSearched(true);
-      setNotFoundEmailRows(new Set());
-      setNotFoundPhoneRows(new Set());
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "AI search failed");
     } finally {
       setLoading(false);
     }
@@ -393,123 +378,71 @@ export default function PeopleSearchPage() {
                     <Button size="sm" variant="outline-secondary" onClick={handleClearFilters}>
                       Clear
                     </Button>
-                    <Button
-                      size="sm"
-                      variant={aiMode ? "primary" : "outline-primary"}
-                      onClick={() => {
-                        setAiMode((v) => !v);
-                        setError(null);
-                      }}
-                    >
-                      AI Mode
-                    </Button>
                   </div>
                 </div>
 
-                {aiMode ? (
-                  <Form onSubmit={handleAiSearch}>
-                    <Form.Group className="mb-3">
-                      <Form.Label className="fw-semibold small text-uppercase text-primary">
-                        Describe who you need
-                      </Form.Label>
-                      <Form.Control
-                        as="textarea"
-                        rows={5}
-                        placeholder="e.g. VPs of Sales at automotive companies in Pune"
-                        value={sentence}
-                        onChange={(e) => setSentence(e.target.value)}
-                      />
-                      <Form.Text>Up to 25 people · 1 credit if anything is found, free otherwise.</Form.Text>
-                    </Form.Group>
+                <Form onSubmit={handleSearch}>
+                  <TagInput
+                    label="Company domains"
+                    values={domains}
+                    onChange={setDomains}
+                    placeholder="e.g. zf.com, press Enter"
+                    normalize={normalizeDomain}
+                  />
 
-                    {error && <Alert variant="danger">{error}</Alert>}
+                  <TagInput
+                    label="Job titles"
+                    values={jobTitles}
+                    onChange={setJobTitles}
+                    placeholder="e.g. VP Sales, press Enter"
+                    fetchSuggestions={fetchJobTitleSuggestions}
+                  />
 
-                    {revealBusy && (
-                      <Alert variant="secondary" className="small py-2">
-                        Searching is paused until the current reveal finishes.
-                      </Alert>
-                    )}
+                  <TagInput
+                    label="Location"
+                    values={locations}
+                    onChange={setLocations}
+                    placeholder="Add a location, press Enter"
+                    fetchSuggestions={fetchLocationSuggestions}
+                  />
 
-                    <Button
-                      type="submit"
-                      variant="primary"
-                      className="w-100"
-                      disabled={!sentence.trim() || loading || revealBusy}
-                    >
-                      {loading ? (
-                        <>
-                          <Spinner animation="border" size="sm" className="me-2" />
-                          Searching…
-                        </>
-                      ) : (
-                        "Search"
-                      )}
-                    </Button>
-                  </Form>
-                ) : (
-                  <Form onSubmit={handleSearch}>
-                    <TagInput
-                      label="Company domains"
-                      values={domains}
-                      onChange={setDomains}
-                      placeholder="e.g. zf.com, press Enter"
-                      normalize={normalizeDomain}
-                    />
+                  <ClampedNumberInput
+                    label="Count per company"
+                    value={countPerCompany}
+                    onChange={setCountPerCompany}
+                    min={1}
+                    max={countPerCompanyLimit}
+                    helpText={
+                      <>
+                        Up to {countPerCompanyLimit} per company with {domains.length || 1} domain
+                        {domains.length === 1 ? "" : "s"} added · Up to {maxTotal} people total · Estimated cost:{" "}
+                        <strong>{creditsForCount(maxTotal)}</strong> credit{creditsForCount(maxTotal) > 1 ? "s" : ""}
+                      </>
+                    }
+                  />
 
-                    <TagInput
-                      label="Job titles"
-                      values={jobTitles}
-                      onChange={setJobTitles}
-                      placeholder="e.g. VP Sales, press Enter"
-                      fetchSuggestions={fetchJobTitleSuggestions}
-                    />
+                  {error && <Alert variant="danger">{error}</Alert>}
 
-                    <TagInput
-                      label="Location"
-                      values={locations}
-                      onChange={setLocations}
-                      placeholder="Add a location, press Enter"
-                      fetchSuggestions={fetchLocationSuggestions}
-                    />
+                  {revealBusy && (
+                    <Alert variant="secondary" className="small py-2">
+                      Searching is paused until the current reveal finishes.
+                    </Alert>
+                  )}
 
-                    <ClampedNumberInput
-                      label="Count per company"
-                      value={countPerCompany}
-                      onChange={setCountPerCompany}
-                      min={1}
-                      max={countPerCompanyLimit}
-                      helpText={
-                        <>
-                          Up to {countPerCompanyLimit} per company with {domains.length || 1} domain
-                          {domains.length === 1 ? "" : "s"} added · Up to {maxTotal} people total · Estimated cost:{" "}
-                          <strong>{creditsForCount(maxTotal)}</strong> credit{creditsForCount(maxTotal) > 1 ? "s" : ""}
-                        </>
+                  {canSearch && !revealBusy ? (
+                    findButton
+                  ) : (
+                    <OverlayTrigger
+                      overlay={
+                        <Tooltip>
+                          {revealBusy ? "Wait for the current reveal to finish" : "Add at least one company domain"}
+                        </Tooltip>
                       }
-                    />
-
-                    {error && <Alert variant="danger">{error}</Alert>}
-
-                    {revealBusy && (
-                      <Alert variant="secondary" className="small py-2">
-                        Searching is paused until the current reveal finishes.
-                      </Alert>
-                    )}
-
-                    {canSearch && !revealBusy ? (
-                      findButton
-                    ) : (
-                      <OverlayTrigger
-                        overlay={
-                          <Tooltip>
-                            {revealBusy ? "Wait for the current reveal to finish" : "Add at least one company domain"}
-                          </Tooltip>
-                        }
-                      >
-                        <span className="d-block">{findButton}</span>
-                      </OverlayTrigger>
-                    )}
-                  </Form>
-                )}
+                    >
+                      <span className="d-block">{findButton}</span>
+                    </OverlayTrigger>
+                  )}
+                </Form>
               </Card.Body>
             </Card>
           </Col>
@@ -566,6 +499,8 @@ export default function PeopleSearchPage() {
                   </div>
                 </div>
 
+                {aiSummary && <AiSearchSummary summary={aiSummary} onClose={() => setAiSummary(null)} />}
+
                 {prefillNotice && (
                   <Alert variant="info" dismissible onClose={() => setPrefillNotice(null)}>
                     {prefillNotice}
@@ -588,9 +523,7 @@ export default function PeopleSearchPage() {
                   <div className="text-center text-body-secondary py-5">
                     <Search size={28} className="mb-2 opacity-50" />
                     <p className="mb-0">
-                      {aiMode
-                        ? "Describe who you're looking for and click Search."
-                        : "Add company domains and click Find People to get started."}
+                      {"Add company domains and click Find People to get started."}
                     </p>
                   </div>
                 )}

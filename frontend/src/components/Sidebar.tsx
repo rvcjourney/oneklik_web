@@ -12,6 +12,7 @@ import {
   Receipt,
   ShieldLock,
   Speedometer2,
+  Stars,
   X,
 } from "react-bootstrap-icons";
 import { useAuth } from "../lib/AuthProvider";
@@ -26,6 +27,7 @@ interface NavItem {
 
 const NAV_ITEMS: NavItem[] = [
   { to: "/dashboard", label: "Dashboard", icon: Speedometer2 },
+  { to: "/ai-search", label: "AI Search", icon: Stars, group: "Search" },
   { to: "/search", label: "Company Search", icon: Building, group: "Search" },
   { to: "/people", label: "People Search", icon: People, group: "Search" },
   { to: "/linkedin-lookup", label: "LinkedIn Lookup", icon: Linkedin, group: "Search" },

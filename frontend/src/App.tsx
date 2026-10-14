@@ -10,6 +10,7 @@ import ForgotPasswordPage from "./pages/ForgotPasswordPage";
 import ResetPasswordPage from "./pages/ResetPasswordPage";
 import OnboardingPage from "./pages/OnboardingPage";
 import DashboardPage from "./pages/DashboardPage";
+import AiSearchPage from "./pages/AiSearchPage";
 import CompanySearchPage from "./pages/CompanySearchPage";
 import PeopleSearchPage from "./pages/PeopleSearchPage";
 import LinkedInLookupPage from "./pages/LinkedInLookupPage";
@@ -63,6 +64,14 @@ function App() {
             element={
               <RequireAuth requireOnboarded>
                 <DashboardPage />
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/ai-search"
+            element={
+              <RequireAuth requireOnboarded>
+                <AiSearchPage />
               </RequireAuth>
             }
           />

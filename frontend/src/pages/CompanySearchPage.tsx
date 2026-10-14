@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from "react";
-import { useNavigate } from "react-router-dom";
+import { useEffect, useState, type FormEvent } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import {
   Alert,
   Badge,
@@ -19,6 +19,7 @@ import { ExclamationTriangleFill, Search } from "react-bootstrap-icons";
 import AppLayout from "../components/AppLayout";
 import TagInput from "../components/TagInput";
 import ClampedNumberInput from "../components/ClampedNumberInput";
+import AiSearchSummary, { type AiSearchHandoff, type AiSearchSummaryData } from "../components/AiSearchSummary";
 import { apiPost } from "../lib/api";
 import { supabase } from "../lib/supabaseClient";
 import { normalizeDomain } from "../lib/domain";
@@ -96,14 +97,13 @@ function creditsForCount(count: number): number {
 export default function CompanySearchPage() {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
 
   const [industries, setIndustries] = useSessionStorageState<string[]>("companySearch.industries", []);
   const [locations, setLocations] = useSessionStorageState<string[]>("companySearch.locations", ["India"]);
   const [sizes, setSizes] = useSessionStorageState<string[]>("companySearch.sizes", []);
   const [companyCount, setCompanyCount] = useSessionStorageState("companySearch.companyCount", 10);
 
-  const [aiMode, setAiMode] = useSessionStorageState("companySearch.aiMode", false);
-  const [sentence, setSentence] = useSessionStorageState("companySearch.sentence", "");
 
   const [companies, setCompanies] = useSessionStorageState<Company[]>("companySearch.companies", []);
   const [hasSearched, setHasSearched] = useSessionStorageState("companySearch.hasSearched", false);
@@ -120,12 +120,29 @@ export default function CompanySearchPage() {
 
   const canSearch = industries.length > 0 || locations.length > 0;
 
+  // Results handed over from the AI Search page (already searched and
+  // billed there): show them, then clear the router state so back/refresh
+  // doesn't re-apply it.
+  const [aiSummary, setAiSummary] = useState<AiSearchSummaryData | null>(null);
+  useEffect(() => {
+    const aiResult = (location.state as AiSearchHandoff<Company> | null)?.aiResult;
+    if (aiResult) {
+      setCompanies(aiResult.rows);
+      setHasSearched(true);
+      setSelected(new Set());
+      setSaved(false);
+      setAiSummary(aiResult.summary);
+      navigate(location.pathname, { replace: true, state: null });
+    }
+    // Runs once on mount only — deliberately ignores location/navigate identity changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   function handleClearFilters() {
     setIndustries([]);
     setLocations(["India"]);
     setSizes([]);
     setCompanyCount(10);
-    setSentence("");
     setError(null);
   }
 
@@ -147,26 +164,6 @@ export default function CompanySearchPage() {
       setHasSearched(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Search failed");
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  async function handleAiSearch(e: FormEvent) {
-    e.preventDefault();
-    if (!sentence.trim()) return;
-    setLoading(true);
-    setError(null);
-    setSaved(false);
-    setSelected(new Set());
-    try {
-      const result = await apiPost<{ companies: Company[] }>("/api/hv/company-search-ai", {
-        sentence: sentence.trim(),
-      });
-      setCompanies(result.companies);
-      setHasSearched(true);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "AI search failed");
     } finally {
       setLoading(false);
     }
@@ -266,98 +263,57 @@ export default function CompanySearchPage() {
                     <Button size="sm" variant="outline-secondary" onClick={handleClearFilters}>
                       Clear
                     </Button>
-                    <Button
-                      size="sm"
-                      variant={aiMode ? "primary" : "outline-primary"}
-                      onClick={() => {
-                        setAiMode((v) => !v);
-                        setError(null);
-                      }}
-                    >
-                      AI Mode
-                    </Button>
                   </div>
                 </div>
 
-                {aiMode ? (
-                  <Form onSubmit={handleAiSearch}>
-                    <Form.Group className="mb-3">
-                      <Form.Label className="fw-semibold small text-uppercase text-primary">
-                        Describe what you need
-                      </Form.Label>
-                      <Form.Control
-                        as="textarea"
-                        rows={5}
-                        placeholder="e.g. Automotive companies in Pune with 500+ employees"
-                        value={sentence}
-                        onChange={(e) => setSentence(e.target.value)}
-                      />
-                      <Form.Text>Up to 25 companies · 1 credit if anything is found, free otherwise.</Form.Text>
-                    </Form.Group>
+                <Form onSubmit={handleSearch}>
+                  <TagInput
+                    label="Industry"
+                    values={industries}
+                    onChange={setIndustries}
+                    placeholder="Type an industry, press Enter"
+                    fetchSuggestions={fetchIndustrySuggestions}
+                  />
 
-                    {error && <Alert variant="danger">{error}</Alert>}
+                  <TagInput
+                    label="Location"
+                    values={locations}
+                    onChange={setLocations}
+                    placeholder="Add a location, press Enter"
+                    fetchSuggestions={fetchLocationSuggestions}
+                  />
 
-                    <Button type="submit" variant="primary" className="w-100" disabled={!sentence.trim() || loading}>
-                      {loading ? (
-                        <>
-                          <Spinner animation="border" size="sm" className="me-2" />
-                          Searching…
-                        </>
-                      ) : (
-                        "Search"
-                      )}
-                    </Button>
-                  </Form>
-                ) : (
-                  <Form onSubmit={handleSearch}>
-                    <TagInput
-                      label="Industry"
-                      values={industries}
-                      onChange={setIndustries}
-                      placeholder="Type an industry, press Enter"
-                      fetchSuggestions={fetchIndustrySuggestions}
-                    />
+                  <fieldset className="mb-3">
+                    <Form.Label className="fw-semibold small text-uppercase text-primary">
+                      Company size
+                    </Form.Label>
+                    <SizeDropdown values={sizes} onChange={setSizes} />
+                  </fieldset>
 
-                    <TagInput
-                      label="Location"
-                      values={locations}
-                      onChange={setLocations}
-                      placeholder="Add a location, press Enter"
-                      fetchSuggestions={fetchLocationSuggestions}
-                    />
+                  <ClampedNumberInput
+                    label="Companies to fetch"
+                    value={companyCount}
+                    onChange={setCompanyCount}
+                    min={1}
+                    max={100}
+                    helpText={
+                      <>
+                        Estimated cost: <strong>{creditsForCount(companyCount)}</strong> credit
+                        {creditsForCount(companyCount) > 1 ? "s" : ""}
+                      </>
+                    }
+                  />
 
-                    <fieldset className="mb-3">
-                      <Form.Label className="fw-semibold small text-uppercase text-primary">
-                        Company size
-                      </Form.Label>
-                      <SizeDropdown values={sizes} onChange={setSizes} />
-                    </fieldset>
+                  {error && <Alert variant="danger">{error}</Alert>}
 
-                    <ClampedNumberInput
-                      label="Companies to fetch"
-                      value={companyCount}
-                      onChange={setCompanyCount}
-                      min={1}
-                      max={100}
-                      helpText={
-                        <>
-                          Estimated cost: <strong>{creditsForCount(companyCount)}</strong> credit
-                          {creditsForCount(companyCount) > 1 ? "s" : ""}
-                        </>
-                      }
-                    />
-
-                    {error && <Alert variant="danger">{error}</Alert>}
-
-                    {canSearch ? (
-                      findButton
-                    ) : (
-                      <OverlayTrigger overlay={<Tooltip>Pick at least one industry or location</Tooltip>}>
-                        <span className="d-block">{findButton}</span>
-                      </OverlayTrigger>
-                    )}
-                  </Form>
-                )}
+                  {canSearch ? (
+                    findButton
+                  ) : (
+                    <OverlayTrigger overlay={<Tooltip>Pick at least one industry or location</Tooltip>}>
+                      <span className="d-block">{findButton}</span>
+                    </OverlayTrigger>
+                  )}
+                </Form>
               </Card.Body>
             </Card>
           </Col>
@@ -391,6 +347,8 @@ export default function CompanySearchPage() {
                   </div>
                 </div>
 
+                {aiSummary && <AiSearchSummary summary={aiSummary} onClose={() => setAiSummary(null)} />}
+
                 {saved && (
                   <Alert variant="success" dismissible onClose={() => setSaved(false)}>
                     Saved to your list.
@@ -401,9 +359,7 @@ export default function CompanySearchPage() {
                   <div className="text-center text-body-secondary py-5">
                     <Search size={28} className="mb-2 opacity-50" />
                     <p className="mb-0">
-                      {aiMode
-                        ? "Describe what you're looking for and click Search."
-                        : "Set your filters and click Find Companies to get started."}
+                      {"Set your filters and click Find Companies to get started."}
                     </p>
                   </div>
                 )}
