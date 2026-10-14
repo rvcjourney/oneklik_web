@@ -208,17 +208,40 @@ router.post("/hv/ai-search", requireAuth, enforceAccountStatus(), async (req: Re
       // "50 HR heads" -> up to 3 each.
       const perCompany = filters.count_is_companies ? 1 : PEOPLE_PER_COMPANY;
       const domains = Array.from(new Set(companies.map((c) => normalizeDomain(c.Website)).filter(Boolean)));
-      if (domains.length > 0) {
-        const data = await callSearchWebhook("get-people_webhook", {
-          domains,
-          job_titles: filters.job_titles,
-          locations: [],
-          count_per_company: perCompany,
-        });
-        people = personRows(data)
+      const searchPeople = async (locations: string[]) =>
+        personRows(
+          await callSearchWebhook("get-people_webhook", {
+            domains,
+            job_titles: filters.job_titles,
+            locations,
+            count_per_company: perCompany,
+          }),
+        )
           .map((row) => normalizePerson(row as Record<string, unknown>))
           .filter((p) => p["FULL NAME"].length > 0)
           .slice(0, limit);
+
+      // People must be filtered by location too, or a big company found for
+      // "Pune" (IBM) returns its staff anywhere in the world. The exact
+      // location is tried first ("Pune, India" works). Some cities match no
+      // one because Prospeo files people by neighbourhood ("Kurla,
+      // Maharashtra" rather than Mumbai); then the country is used instead,
+      // which still keeps out other countries. An empty Prospeo search isn't
+      // billed, so the retry costs nothing.
+      if (domains.length > 0) {
+        people = await searchPeople(filters.locations);
+        const countries = Array.from(
+          new Set(filters.locations.map((l) => l.split(",").pop()!.trim()).filter(Boolean)),
+        );
+        const broader = countries.join(",") !== filters.locations.join(",");
+        if (people.length === 0 && broader) {
+          people = await searchPeople(countries);
+          if (people.length > 0) {
+            notes.push(
+              `No matching people are listed in ${filters.locations.join(", ")} itself, so these are people at those companies elsewhere in ${countries.join(", ")}.`,
+            );
+          }
+        }
       }
       if (companies.length > 0 && people.length === 0) {
         notes.push(
