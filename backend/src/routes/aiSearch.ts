@@ -25,13 +25,14 @@ const AI_MAX_COUNT = 100;
 const PEOPLE_MODE_MIN_COMPANIES = 25;
 const PEOPLE_PER_COMPANY = 3;
 const WEBHOOK_TIMEOUT_MS = 150_000;
+const PEOPLE_RETRY_DELAY_MS = 2000;
 
 class ProviderError extends Error {}
 
 // Calls one of the manual-search n8n webhooks. An empty 200 body is a valid
 // zero-results answer (see companySearch.ts); anything non-2xx or
 // unparseable is a provider failure.
-async function callSearchWebhook(envKey: string, payload: object): Promise<unknown> {
+async function callSearchWebhook(envKey: string, payload: object): Promise<{ data: unknown; raw: string }> {
   const url = process.env[envKey];
   if (!url) throw new ProviderError(`${envKey} not configured`);
   const res = await fetch(url, {
@@ -42,7 +43,16 @@ async function callSearchWebhook(envKey: string, payload: object): Promise<unkno
   });
   const bodyText = await res.text().catch(() => "");
   if (!res.ok) throw new ProviderError(`${envKey} returned ${res.status}: ${bodyText.slice(0, 300)}`);
-  return bodyText.trim() ? JSON.parse(bodyText) : [];
+  return { data: bodyText.trim() ? JSON.parse(bodyText) : [], raw: bodyText };
+}
+
+// n8n answers some bad inputs with [{"message": "..."}] instead of rows
+// (see peopleSearch.ts) — collected so the user sees the reason instead of
+// a silent "no results".
+function providerMessages(rows: unknown[]): string[] {
+  return rows
+    .map((row) => (row && typeof row === "object" ? (row as Record<string, unknown>).message : undefined))
+    .filter((m): m is string => typeof m === "string" && m.trim().length > 0);
 }
 
 function personRows(data: unknown): unknown[] {
@@ -54,7 +64,7 @@ function personRows(data: unknown): unknown[] {
 }
 
 async function searchCompanies(filters: AiSearchFilters, count: number): Promise<Company[]> {
-  const data = await callSearchWebhook("get-companies_webhook", {
+  const { data } = await callSearchWebhook("get-companies_webhook", {
     industries: filters.industries,
     locations: filters.locations,
     company_size: filters.company_size,
@@ -199,27 +209,58 @@ router.post("/hv/ai-search", requireAuth, enforceAccountStatus(), async (req: Re
   let companies: Company[] = [];
   let people: Person[] = [];
   let failed = false;
+  let showCompaniesInstead = false;
 
   try {
     companies = await searchCompanies(filters, companyCount);
+    if (companies.length === 0) {
+      req.log.warn({ filters }, "ai-search company step returned no companies");
+    }
     if (peopleMode) {
       // Company API first, then People Search on those companies' domains:
       // "100 companies with their decision-maker" -> 1 person each,
       // "50 HR heads" -> up to 3 each.
       const perCompany = filters.count_is_companies ? 1 : PEOPLE_PER_COMPANY;
       const domains = Array.from(new Set(companies.map((c) => normalizeDomain(c.Website)).filter(Boolean)));
-      const searchPeople = async (locations: string[]) =>
-        personRows(
-          await callSearchWebhook("get-people_webhook", {
-            domains,
-            job_titles: filters.job_titles,
-            locations,
-            count_per_company: perCompany,
-          }),
-        )
+      const messages: string[] = [];
+      const callPeople = (locations: string[]) =>
+        callSearchWebhook("get-people_webhook", {
+          domains,
+          job_titles: filters.job_titles,
+          locations,
+          count_per_company: perCompany,
+        });
+      const searchPeople = async (locations: string[]) => {
+        let { data, raw } = await callPeople(locations);
+        let rows = personRows(data);
+        // The people workflow intermittently answers with only blank
+        // placeholder rows ({"FULL NAME": "", …}) when its Prospeo call
+        // fails, and the very same request succeeds moments later. Blank
+        // rows aren't a real "no matches" (that comes back empty), so retry
+        // once after a short pause. Failed Prospeo calls aren't billed.
+        const onlyBlankRows =
+          rows.length > 0 &&
+          providerMessages(rows).length === 0 &&
+          rows.every((row) => !normalizePerson(row as Record<string, unknown>)["FULL NAME"]);
+        if (onlyBlankRows) {
+          req.log.warn({ reply: raw.slice(0, 300) }, "ai-search people step returned blank rows, retrying");
+          await new Promise((resolve) => setTimeout(resolve, PEOPLE_RETRY_DELAY_MS));
+          ({ data, raw } = await callPeople(locations));
+          rows = personRows(data);
+        }
+        messages.push(...providerMessages(rows));
+        const found = rows
           .map((row) => normalizePerson(row as Record<string, unknown>))
           .filter((p) => p["FULL NAME"].length > 0)
           .slice(0, limit);
+        if (found.length === 0) {
+          req.log.warn(
+            { domains: domains.length, job_titles: filters.job_titles, locations, reply: raw.slice(0, 500) },
+            "ai-search people step returned no people",
+          );
+        }
+        return found;
+      };
 
       // People must be filtered by location too, or a big company found for
       // "Pune" (IBM) returns its staff anywhere in the world. The exact
@@ -244,8 +285,14 @@ router.post("/hv/ai-search", requireAuth, enforceAccountStatus(), async (req: Re
         }
       }
       if (companies.length > 0 && people.length === 0) {
+        // The companies are real results (n8n found them), so they're shown
+        // rather than discarded behind an empty people list.
+        showCompaniesInstead = true;
+        const where = filters.locations.join(", ");
         notes.push(
-          `Found ${companies.length} matching companies but no people with those job titles, so nothing was charged. Try broader titles.`,
+          messages.length > 0
+            ? `People search couldn't run: ${Array.from(new Set(messages)).join("; ")}. Showing the ${companies.length} companies found.`
+            : `Found ${companies.length} companies, but no people with those job titles in ${where}. Showing the companies: select them and click "Search the people" to try other titles.`,
         );
       }
     }
@@ -255,11 +302,11 @@ router.post("/hv/ai-search", requireAuth, enforceAccountStatus(), async (req: Re
   }
 
   // A failure in either step releases both holds — the user got nothing.
-  // In people mode the company step is only charged when people were
-  // actually delivered: companies alone aren't what was asked for.
+  // Otherwise each step is charged for what it delivered: the companies are
+  // always shown (as people's company details, or as the list itself when
+  // no people were found).
   const outcome = failed ? "failed" : "completed";
-  const companiesCharged = failed || (peopleMode && people.length === 0) ? 0 : companies.length;
-  await resolveRun(req, companyRunId, outcome, companiesCharged);
+  await resolveRun(req, companyRunId, outcome, failed ? 0 : companies.length);
   if (peopleRunId) {
     await resolveRun(req, peopleRunId, outcome, failed ? 0 : people.length);
   }
@@ -269,7 +316,7 @@ router.post("/hv/ai-search", requireAuth, enforceAccountStatus(), async (req: Re
   }
 
   return res.json({
-    target: filters.target,
+    target: showCompaniesInstead ? "companies" : filters.target,
     filters: {
       industries: filters.industries,
       locations: filters.locations,
