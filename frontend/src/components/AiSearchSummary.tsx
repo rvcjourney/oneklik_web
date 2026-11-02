@@ -4,6 +4,7 @@ import { Stars } from "react-bootstrap-icons";
 export interface AiSearchSummaryData {
   sentence: string;
   filters: {
+    companies: string[];
     industries: string[];
     locations: string[];
     company_size: string[];
@@ -41,6 +42,7 @@ export default function AiSearchSummary({ summary, onClose }: { summary: AiSearc
         <Stars /> AI search — here's what we searched for
       </div>
       <div className="d-flex flex-column gap-1">
+        <Chips label="Companies" values={filters.companies} />
         <Chips label="Industry" values={filters.industries} />
         <Chips label="Location" values={filters.locations} />
         <Chips label="Company size" values={filters.company_size} />

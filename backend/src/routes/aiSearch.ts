@@ -7,7 +7,7 @@ import { normalizePerson, type Person } from "../lib/revealFlow.js";
 import { normalizeCompany, extractRows, type Company } from "../lib/companyNormalize.js";
 import { ensureSubscriptionCreditState } from "../lib/ensureSubscription.js";
 import { normalizeDomain } from "../lib/domain.js";
-import { interpretSearch, type AiSearchFilters } from "../lib/aiSearch.js";
+import { interpretSearch, lookupNamedCompanies, type AiSearchFilters } from "../lib/aiSearch.js";
 
 const router = Router();
 
@@ -169,7 +169,10 @@ router.post("/hv/ai-search", requireAuth, enforceAccountStatus(), async (req: Re
   // user running Company Search and then People Search by hand: one
   // company_search run plus one people_search run, each held and charged on
   // its own (ceil(found / 25)), so the minimum is 2 credits.
-  const companyCount = peopleMode
+  const namedCount = filters.company_names.length + filters.company_domains.length;
+  const companyCount = namedCount > 0
+    ? namedCount
+    : peopleMode
     ? Math.min(filters.count_is_companies ? limit : Math.max(limit, PEOPLE_MODE_MIN_COMPANIES), AI_MAX_COUNT)
     : limit;
   const companyCredits = Math.ceil(companyCount / 25);
@@ -221,7 +224,10 @@ router.post("/hv/ai-search", requireAuth, enforceAccountStatus(), async (req: Re
   let showCompaniesInstead = false;
 
   try {
-    companies = await searchCompanies(filters, companyCount);
+    companies =
+      namedCount > 0
+        ? await lookupNamedCompanies(filters.company_names, filters.company_domains)
+        : await searchCompanies(filters, companyCount);
     if (companies.length === 0) {
       req.log.warn({ filters }, "ai-search company step returned no companies");
     }
@@ -229,8 +235,15 @@ router.post("/hv/ai-search", requireAuth, enforceAccountStatus(), async (req: Re
       // Company API first, then People Search on those companies' domains:
       // "100 companies with their decision-maker" -> 1 person each,
       // "50 HR heads" -> up to 3 each.
-      const perCompany = filters.count_is_companies ? 1 : PEOPLE_PER_COMPANY;
       const domains = Array.from(new Set(companies.map((c) => normalizeDomain(c.Website)).filter(Boolean)));
+      // Named companies share the whole count: "HR managers at Infosys and
+      // TCS" should fill the list from those two, not stop at 3 each.
+      const perCompany =
+        namedCount > 0
+          ? Math.ceil(limit / Math.max(domains.length, 1))
+          : filters.count_is_companies
+            ? 1
+            : PEOPLE_PER_COMPANY;
       const messages: string[] = [];
       const callPeople = (locations: string[]) =>
         callSearchWebhook("get-people_webhook", {
@@ -324,9 +337,23 @@ router.post("/hv/ai-search", requireAuth, enforceAccountStatus(), async (req: Re
     return res.status(502).json({ error: "Search provider failed, credits released" });
   }
 
+  // Never widen a named-company search into unrelated companies. Nothing was
+  // delivered, so the holds above were released in full.
+  if (namedCount > 0 && companies.length === 0) {
+    const asked = [...filters.company_names, ...filters.company_domains].join(", ");
+    return res.status(404).json({
+      error: `We couldn't find ${asked}. Check the spelling or try the company's website, like "people at infosys.com". No credits were charged.`,
+    });
+  }
+
+  if (namedCount > 1 && companies.length < namedCount) {
+    notes.push(`Found ${companies.length} of the ${namedCount} companies you named: ${companies.map((c) => c.Company).join(", ")}.`);
+  }
+
   return res.json({
     target: showCompaniesInstead ? "companies" : filters.target,
     filters: {
+      companies: [...filters.company_names, ...filters.company_domains],
       industries: filters.industries,
       locations: filters.locations,
       company_size: filters.company_size,

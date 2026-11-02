@@ -8,6 +8,9 @@
 // pass 2 may only choose from those exact values (enforced by the JSON schema). Faster than an agent loop, and an
 // invented industry/location can't reach the search.
 
+import { normalizeCompany, type Company } from "./companyNormalize.js";
+import { normalizeDomain } from "./domain.js";
+
 export const COMPANY_SIZES = [
   "1-10",
   "11-20",
@@ -23,6 +26,8 @@ export const COMPANY_SIZES = [
 ] as const;
 
 export const DEFAULT_LOCATION = "India";
+// One Prospeo results page, which is all the lookup below reads.
+const MAX_NAMED_COMPANIES = 25;
 // Job-title suggestions shown to the model per title, and kept per title.
 const TITLE_CANDIDATES = 10;
 const TITLES_PER_QUERY = 3;
@@ -31,6 +36,9 @@ const DEFAULT_DECISION_MAKER_TITLES = ["Owner", "Founder", "CEO", "Managing Dire
 
 export interface AiSearchFilters {
   target: "companies" | "people";
+  /** Specific companies the user named; these replace the industry search. */
+  company_names: string[];
+  company_domains: string[];
   industries: string[];
   locations: string[];
   company_size: string[];
@@ -44,6 +52,8 @@ export interface AiSearchFilters {
 }
 
 interface Extraction {
+  company_names: string[];
+  company_domains: string[];
   mentions_people: boolean;
   count_of: "companies" | "people" | "none";
   target: "companies" | "people";
@@ -69,7 +79,11 @@ mentions_people: true if the request asks for any person, contact, decision-make
 
 count_of: what the user's number counts. "companies" for "100 UK construction companies (with a decision-maker)", "people" for "50 HR heads in Pune", "none" if no number is given.
 
-industry_keywords: short (1-3 word) industry keywords. Infer them from the business type even when the word "industry" is not used: "clinic owners" -> ["medical practices", "hospitals"], "construction companies" -> ["construction"], "IT firms" -> ["software", "IT services"], "CA firms" -> ["accounting"]. For slang or niche terms, always add the standard LinkedIn-style industry name too: "fintech" -> ["fintech", "financial services"], "edtech" -> ["edtech", "e-learning"], "D2C brands" -> ["retail", "consumer goods"]. Use [] only if nothing about the business is implied.
+company_names: specific companies the user names ("Infosys", "Tata Motors"), as their full official name. Expand well-known abbreviations: "TCS" -> "Tata Consultancy Services", "HUL" -> "Hindustan Unilever", "L&T" -> "Larsen & Toubro". A type of business is not a name: "IT companies" and "hospitals" -> []. [] if none.
+
+company_domains: web domains the user typed ("zf.com"). [] if none.
+
+industry_keywords: [] whenever company_names or company_domains is given. Otherwise short (1-3 word) industry keywords. Infer them from the business type even when the word "industry" is not used: "clinic owners" -> ["medical practices", "hospitals"], "construction companies" -> ["construction"], "IT firms" -> ["software", "IT services"], "CA firms" -> ["accounting"]. For slang or niche terms, always add the standard LinkedIn-style industry name too: "fintech" -> ["fintech", "financial services"], "edtech" -> ["edtech", "e-learning"], "D2C brands" -> ["retail", "consumer goods"]. Use [] only if nothing about the business is implied.
 
 locations: the places the user named, spelling corrected and written as full official names, never abbreviations: "UK" -> "United Kingdom", "US"/"USA" -> "United States", "UAE" -> "United Arab Emirates", "Bombay" -> "Mumbai", "Bengaluru" -> "Bangalore". The database matches by name, so "UK" would wrongly match "Ukraine". [] if none was mentioned. Never invent a location.
 
@@ -94,8 +108,10 @@ const SELECT_PROMPT = `You choose search filter values. For each industry keywor
 const EXTRACT_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["target", "mentions_people", "count_of", "industry_keywords", "locations", "company_size", "job_titles", "requested_count", "unsupported"],
+  required: ["company_names", "company_domains", "target", "mentions_people", "count_of", "industry_keywords", "locations", "company_size", "job_titles", "requested_count", "unsupported"],
   properties: {
+    company_names: { type: "array", items: { type: "string" } },
+    company_domains: { type: "array", items: { type: "string" } },
     mentions_people: { type: "boolean" },
     count_of: { type: "string", enum: ["companies", "people", "none"] },
     target: { type: "string", enum: ["companies", "people"] },
@@ -183,7 +199,14 @@ export async function interpretSearch(sentence: string): Promise<AiSearchFilters
   const target =
     extraction.target === "people" || extraction.mentions_people || extractedTitles.length > 0 ? "people" : "companies";
 
-  const industryKeywords = unique(extraction.industry_keywords).slice(0, 5);
+  const companyNames = unique(extraction.company_names).slice(0, MAX_NAMED_COMPANIES);
+  const companyDomains = unique(extraction.company_domains.map((d) => normalizeDomain(d)))
+    .slice(0, MAX_NAMED_COMPANIES - companyNames.length);
+  const hasNamedCompanies = companyNames.length + companyDomains.length > 0;
+
+  // Named companies replace the industry search outright: "HR managers at
+  // Infosys" must not widen into every IT company.
+  const industryKeywords = hasNamedCompanies ? [] : unique(extraction.industry_keywords).slice(0, 5);
   const locationNames = unique(extraction.locations).slice(0, 5);
   const titleQueries =
     target === "companies" ? [] : extractedTitles.length > 0 ? extractedTitles : DEFAULT_DECISION_MAKER_TITLES;
@@ -248,13 +271,18 @@ export async function interpretSearch(sentence: string): Promise<AiSearchFilters
   // Checked before the default location below is applied: without this, any
   // meaningless text becomes a real, billed search for "companies in India".
   const hasCriteria =
-    industries.length > 0 || locations.length > 0 || companySizes.length > 0 || extractedTitles.length > 0;
+    hasNamedCompanies || industries.length > 0 || locations.length > 0 || companySizes.length > 0 || extractedTitles.length > 0;
 
   const notes = [...extraction.unsupported];
   if (industryKeywords.length > 0 && industries.length === 0) {
     notes.push(`Couldn't match the industry (${industryKeywords.join(", ")}), so this search isn't filtered by industry.`);
   }
-  if (locations.length === 0) {
+  if (locations.length === 0 && hasNamedCompanies) {
+    // A named company is its own filter, so India isn't assumed.
+    if (locationNames.length > 0) {
+      notes.push(`Couldn't match the location (${locationNames.join(", ")}), so this search isn't filtered by location.`);
+    }
+  } else if (locations.length === 0) {
     notes.push(
       locationNames.length > 0
         ? `Couldn't match the location (${locationNames.join(", ")}), so we searched ${DEFAULT_LOCATION}.`
@@ -265,6 +293,8 @@ export async function interpretSearch(sentence: string): Promise<AiSearchFilters
 
   return {
     target,
+    company_names: companyNames,
+    company_domains: companyDomains,
     industries,
     locations,
     company_size: companySizes,
@@ -276,4 +306,43 @@ export async function interpretSearch(sentence: string): Promise<AiSearchFilters
     has_criteria: hasCriteria,
     notes,
   };
+}
+
+// Finds the companies a user named. Goes to Prospeo directly because the
+// get-companies workflow only searches by industry and location. A no-match
+// answer is HTTP 400 NO_RESULTS, isn't billed, and means an empty list.
+export async function lookupNamedCompanies(names: string[], domains: string[]): Promise<Company[]> {
+  const apiKey = process.env.PROSPEO_API_KEY;
+  if (!apiKey) throw new Error("PROSPEO_API_KEY not configured");
+
+  const company: Record<string, { include: string[] }> = {};
+  if (names.length > 0) company.names = { include: names };
+  if (domains.length > 0) company.websites = { include: domains };
+
+  const res = await fetch("https://api.prospeo.io/search-company", {
+    method: "POST",
+    headers: { "X-KEY": apiKey, "Content-Type": "application/json" },
+    body: JSON.stringify({ page: 1, filters: { company } }),
+    signal: AbortSignal.timeout(30_000),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    error_code?: string;
+    results?: { company?: Record<string, any> }[];
+  };
+  if (data.error_code === "NO_RESULTS") return [];
+  if (!res.ok) throw new Error(`Prospeo search-company ${res.status}: ${data.error_code ?? "request failed"}`);
+
+  return (data.results ?? [])
+    .map(({ company: c }) =>
+      normalizeCompany({
+        COMPANY: c?.name,
+        WEBSITE: c?.domain ?? c?.website,
+        LOCATION: c?.location?.raw_address,
+        INDUSTRY: c?.industry,
+        HEADCOUNT: c?.employee_count,
+        PHONE: c?.phone_hq?.phone_hq,
+        LINKEDIN: c?.linkedin_url,
+      }),
+    )
+    .filter((c) => c.Company.length > 0);
 }
