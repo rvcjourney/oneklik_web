@@ -38,6 +38,8 @@ export interface AiSearchFilters {
   requested_count: number | null;
   /** True when the user's number counts companies (e.g. "100 companies with their decision-maker"). */
   count_is_companies: boolean;
+  /** False when nothing usable came out of the request (e.g. "xyz123abc"). */
+  has_criteria: boolean;
   notes: string[];
 }
 
@@ -242,6 +244,12 @@ export async function interpretSearch(sentence: string): Promise<AiSearchFilters
   }
   const jobTitles = unique(interleaved).slice(0, 20);
 
+  const companySizes = extraction.company_size.filter((s) => (COMPANY_SIZES as readonly string[]).includes(s));
+  // Checked before the default location below is applied: without this, any
+  // meaningless text becomes a real, billed search for "companies in India".
+  const hasCriteria =
+    industries.length > 0 || locations.length > 0 || companySizes.length > 0 || extractedTitles.length > 0;
+
   const notes = [...extraction.unsupported];
   if (industryKeywords.length > 0 && industries.length === 0) {
     notes.push(`Couldn't match the industry (${industryKeywords.join(", ")}), so this search isn't filtered by industry.`);
@@ -259,12 +267,13 @@ export async function interpretSearch(sentence: string): Promise<AiSearchFilters
     target,
     industries,
     locations,
-    company_size: extraction.company_size.filter((s) => (COMPANY_SIZES as readonly string[]).includes(s)),
+    company_size: companySizes,
     // Never empty for people: if the model rejected every suggestion, fall
     // back to the titles it extracted itself.
     job_titles: target === "companies" ? [] : jobTitles.length > 0 ? jobTitles : titleQueries,
     requested_count: typeof extraction.requested_count === "number" ? extraction.requested_count : null,
     count_is_companies: extraction.count_of === "companies",
+    has_criteria: hasCriteria,
     notes,
   };
 }

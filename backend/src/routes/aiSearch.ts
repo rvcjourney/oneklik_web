@@ -153,6 +153,15 @@ router.post("/hv/ai-search", requireAuth, enforceAccountStatus(), async (req: Re
   }
   req.log.info({ sentence, filters }, "ai-search interpreted");
 
+  // Stops before any run or credit hold, so the user stays on AI Search and
+  // isn't charged for a search they never really asked for.
+  if (!filters.has_criteria) {
+    return res.status(422).json({
+      error:
+        "We couldn't find a search in that. Try naming an industry, location or job title, like \"SaaS companies in Bangalore\" or \"HR managers in Pune\".",
+    });
+  }
+
   const requested = filters.requested_count && filters.requested_count > 0 ? filters.requested_count : AI_DEFAULT_COUNT;
   const limit = Math.min(requested, AI_MAX_COUNT);
   const peopleMode = filters.target === "people";
