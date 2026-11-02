@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { Alert, Badge, Button, Card, Container, Form, Modal, Spinner } from "react-bootstrap";
+import { Alert, Badge, Button, Card, Container, Modal, Spinner } from "react-bootstrap";
 import { ArrowLeft } from "react-bootstrap-icons";
 import AppLayout from "../components/AppLayout";
+import ListNameField from "../components/ListNameField";
 import { supabase } from "../lib/supabaseClient";
 import { apiPost } from "../lib/api";
 import { downloadCsv } from "../lib/csv";
@@ -96,6 +97,7 @@ export default function ListDetailPage() {
 
   const [showRename, setShowRename] = useState(false);
   const [renameValue, setRenameValue] = useState("");
+  const [renameAttempted, setRenameAttempted] = useState(false);
   const [renameSaving, setRenameSaving] = useState(false);
 
   const [showDelete, setShowDelete] = useState(false);
@@ -146,15 +148,18 @@ export default function ListDetailPage() {
   function openRename() {
     if (!list) return;
     setRenameValue(list.name);
+    setRenameAttempted(false);
     setShowRename(true);
   }
 
   async function saveRename() {
     if (!list) return;
+    setRenameAttempted(true);
+    if (!renameValue.trim()) return;
     setRenameSaving(true);
     const { error: renameErr } = await supabase
       .from("lists")
-      .update({ name: renameValue.trim() || list.name })
+      .update({ name: renameValue.trim() })
       .eq("id", list.id);
     setRenameSaving(false);
     if (!renameErr) {
@@ -403,10 +408,7 @@ export default function ListDetailPage() {
           <Modal.Title>Rename list</Modal.Title>
         </Modal.Header>
         <Modal.Body>
-          <Form.Group>
-            <Form.Label>List name</Form.Label>
-            <Form.Control value={renameValue} onChange={(e) => setRenameValue(e.target.value)} />
-          </Form.Group>
+          <ListNameField value={renameValue} onChange={setRenameValue} attempted={renameAttempted} />
         </Modal.Body>
         <Modal.Footer>
           <Button variant="outline-secondary" onClick={() => setShowRename(false)}>

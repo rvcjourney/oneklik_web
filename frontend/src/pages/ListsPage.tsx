@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Alert, Badge, Button, Card, Container, Form, Modal, Spinner } from "react-bootstrap";
+import { Alert, Badge, Button, Card, Container, Modal, Spinner } from "react-bootstrap";
 import { ListUl } from "react-bootstrap-icons";
 import AppLayout from "../components/AppLayout";
+import ListNameField from "../components/ListNameField";
 import PaginationBar from "../components/PaginationBar";
 import { supabase } from "../lib/supabaseClient";
 import { apiPost } from "../lib/api";
@@ -29,6 +30,7 @@ export default function ListsPage() {
 
   const [renaming, setRenaming] = useState<ListRow | null>(null);
   const [renameValue, setRenameValue] = useState("");
+  const [renameAttempted, setRenameAttempted] = useState(false);
   const [renameSaving, setRenameSaving] = useState(false);
 
   const [deleting, setDeleting] = useState<ListRow | null>(null);
@@ -40,6 +42,7 @@ export default function ListsPage() {
   const [selected, setSelected] = useState<Map<string, ListRow["kind"]>>(new Map());
   const [showMergeModal, setShowMergeModal] = useState(false);
   const [mergeName, setMergeName] = useState("");
+  const [mergeAttempted, setMergeAttempted] = useState(false);
   const [merging, setMerging] = useState(false);
   const [mergeError, setMergeError] = useState<string | null>(null);
 
@@ -76,14 +79,17 @@ export default function ListsPage() {
   function openRename(list: ListRow) {
     setRenaming(list);
     setRenameValue(list.name);
+    setRenameAttempted(false);
   }
 
   async function saveRename() {
     if (!renaming) return;
+    setRenameAttempted(true);
+    if (!renameValue.trim()) return;
     setRenameSaving(true);
     const { error: renameErr } = await supabase
       .from("lists")
-      .update({ name: renameValue.trim() || renaming.name })
+      .update({ name: renameValue.trim() })
       .eq("id", renaming.id);
     setRenameSaving(false);
     if (!renameErr) {
@@ -122,10 +128,13 @@ export default function ListsPage() {
   function openMergeModal() {
     setMergeName(`Merged List — ${new Date().toLocaleDateString()}`);
     setMergeError(null);
+    setMergeAttempted(false);
     setShowMergeModal(true);
   }
 
   async function handleMerge() {
+    setMergeAttempted(true);
+    if (!mergeName.trim()) return;
     setMerging(true);
     setMergeError(null);
     try {
@@ -242,10 +251,7 @@ export default function ListsPage() {
           <Modal.Title>Rename list</Modal.Title>
         </Modal.Header>
         <Modal.Body>
-          <Form.Group>
-            <Form.Label>List name</Form.Label>
-            <Form.Control value={renameValue} onChange={(e) => setRenameValue(e.target.value)} />
-          </Form.Group>
+          <ListNameField value={renameValue} onChange={setRenameValue} attempted={renameAttempted} />
         </Modal.Body>
         <Modal.Footer>
           <Button variant="outline-secondary" onClick={() => setRenaming(null)}>
@@ -285,10 +291,7 @@ export default function ListsPage() {
             Creates a new list containing every row from the selected lists, with duplicates removed. The original
             lists are left untouched.
           </p>
-          <Form.Group>
-            <Form.Label>New list name</Form.Label>
-            <Form.Control value={mergeName} onChange={(e) => setMergeName(e.target.value)} />
-          </Form.Group>
+          <ListNameField label="New list name" value={mergeName} onChange={setMergeName} attempted={mergeAttempted} />
         </Modal.Body>
         <Modal.Footer>
           <Button variant="outline-secondary" onClick={() => setShowMergeModal(false)}>

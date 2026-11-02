@@ -17,6 +17,7 @@ import {
 } from "react-bootstrap";
 import { ExclamationTriangleFill, Search } from "react-bootstrap-icons";
 import AppLayout from "../components/AppLayout";
+import ListNameField from "../components/ListNameField";
 import TagInput from "../components/TagInput";
 import ClampedNumberInput from "../components/ClampedNumberInput";
 import AiSearchSummary, { type AiSearchHandoff, type AiSearchSummaryData } from "../components/AiSearchSummary";
@@ -114,6 +115,7 @@ export default function CompanySearchPage() {
 
   const [showSaveModal, setShowSaveModal] = useState(false);
   const [listName, setListName] = useState("");
+  const [saveAttempted, setSaveAttempted] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -177,6 +179,7 @@ export default function CompanySearchPage() {
   function openSaveModal() {
     setListName(`Company Search — ${new Date().toLocaleDateString()}`);
     setSaveError(null);
+    setSaveAttempted(false);
     setShowSaveModal(true);
   }
 
@@ -185,12 +188,14 @@ export default function CompanySearchPage() {
 
   async function handleSaveList() {
     if (!user || rowsToSave.length === 0) return;
+    setSaveAttempted(true);
+    if (!listName.trim()) return;
     setSaving(true);
     setSaveError(null);
     try {
       const { data: list, error: listError } = await supabase
         .from("lists")
-        .insert({ user_id: user.id, name: listName.trim() || "Company Search", kind: "company" })
+        .insert({ user_id: user.id, name: listName.trim(), kind: "company" })
         .select("id")
         .single();
       if (listError || !list) throw new Error(listError?.message || "Could not create list");
@@ -465,10 +470,7 @@ export default function CompanySearchPage() {
           <p className="small text-body-secondary">
             {rowsToSave.length} {rowsToSave.length === 1 ? "company" : "companies"} will be saved.
           </p>
-          <Form.Group>
-            <Form.Label>List name</Form.Label>
-            <Form.Control value={listName} onChange={(e) => setListName(e.target.value)} />
-          </Form.Group>
+          <ListNameField value={listName} onChange={setListName} attempted={saveAttempted} />
         </Modal.Body>
         <Modal.Footer>
           <Button variant="outline-secondary" onClick={() => setShowSaveModal(false)}>
