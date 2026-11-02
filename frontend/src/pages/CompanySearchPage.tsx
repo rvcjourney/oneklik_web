@@ -144,6 +144,11 @@ export default function CompanySearchPage() {
     setSizes([]);
     setCompanyCount(10);
     setError(null);
+    setCompanies([]);
+    setHasSearched(false);
+    setSelected(new Set());
+    setSaved(false);
+    setAiSummary(null);
   }
 
   async function handleSearch(e: FormEvent) {
@@ -175,8 +180,11 @@ export default function CompanySearchPage() {
     setShowSaveModal(true);
   }
 
+  // Ticked rows when there are any, otherwise the whole result set.
+  const rowsToSave = selected.size > 0 ? companies.filter((_, i) => selected.has(i)) : companies;
+
   async function handleSaveList() {
-    if (!user || companies.length === 0) return;
+    if (!user || rowsToSave.length === 0) return;
     setSaving(true);
     setSaveError(null);
     try {
@@ -187,7 +195,7 @@ export default function CompanySearchPage() {
         .single();
       if (listError || !list) throw new Error(listError?.message || "Could not create list");
 
-      const rows = companies.map((c) => ({
+      const rows = rowsToSave.map((c) => ({
         list_id: list.id,
         user_id: user.id,
         data: c,
@@ -260,7 +268,7 @@ export default function CompanySearchPage() {
                 <div className="d-flex justify-content-between align-items-center mb-3">
                   <span className="fw-semibold small text-uppercase text-primary">Filters</span>
                   <div className="d-flex align-items-center gap-2">
-                    <Button size="sm" variant="outline-secondary" onClick={handleClearFilters}>
+                    <Button size="sm" variant="outline-secondary" onClick={handleClearFilters} disabled={loading}>
                       Clear
                     </Button>
                   </div>
@@ -341,7 +349,7 @@ export default function CompanySearchPage() {
                     )}
                     {companies.length > 0 && (
                       <Button size="sm" variant="outline-primary" onClick={openSaveModal}>
-                        Save to list
+                        {selected.size > 0 ? `Save selected (${selected.size})` : `Save all (${companies.length})`}
                       </Button>
                     )}
                   </div>
@@ -423,7 +431,7 @@ export default function CompanySearchPage() {
                                 <ExclamationTriangleFill title="No website found" className="text-warning" size={14} />
                               )}
                             </td>
-                            <td className="text-truncate" style={{ maxWidth: 220 }}>
+                            <td className="full-text-cell">
                               {c.Location}
                             </td>
                             <td>{c.Industry}</td>
@@ -454,6 +462,9 @@ export default function CompanySearchPage() {
         </Modal.Header>
         <Modal.Body>
           {saveError && <Alert variant="danger">{saveError}</Alert>}
+          <p className="small text-body-secondary">
+            {rowsToSave.length} {rowsToSave.length === 1 ? "company" : "companies"} will be saved.
+          </p>
           <Form.Group>
             <Form.Label>List name</Form.Label>
             <Form.Control value={listName} onChange={(e) => setListName(e.target.value)} />

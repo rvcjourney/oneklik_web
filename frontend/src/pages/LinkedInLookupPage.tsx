@@ -506,7 +506,7 @@ export default function LinkedInLookupPage() {
                                 />
                               </td>
                               <td className="fw-semibold">{p["FULL NAME"]}</td>
-                              <td className="text-truncate" style={{ maxWidth: 180 }}>
+                              <td className="full-text-cell">
                                 {p["JOB POSITION"]}
                               </td>
                               <td>
@@ -517,7 +517,7 @@ export default function LinkedInLookupPage() {
                                 )}
                               </td>
                               <td>{p.COUNTRY}</td>
-                              <td className="text-truncate" style={{ maxWidth: 180 }}>
+                              <td className="full-text-cell">
                                 {p.LOCATION}
                               </td>
                               <td>{p.INDUSTRY}</td>
@@ -538,7 +538,7 @@ export default function LinkedInLookupPage() {
                               </td>
                               <td>{p["COMPANY SIZE"]}</td>
                               <td>{p["COMPANY COUNTRY"]}</td>
-                              <td className="text-truncate" style={{ maxWidth: 180 }}>
+                              <td className="full-text-cell">
                                 {p["COMPANY LOCATION"]}
                               </td>
                               <td>{p["COMPANY STATE"]}</td>

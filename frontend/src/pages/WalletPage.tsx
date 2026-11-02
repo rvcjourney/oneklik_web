@@ -13,24 +13,21 @@ interface Wallet {
   lifetime_consumed: number;
 }
 
-// Only these four ever represent a *final*, real movement of credits.
-// 'hold' and 'release' are the reserve/refund halves of a hold that either
-// converts into a 'deduct' or unwinds to nothing — showing them would just
-// duplicate the same credits as a phantom "used then refunded" pair.
-type LedgerType = "deduct" | "purchase" | "promo_grant" | "admin_adjustment" | "expiry";
-
-interface LedgerRow {
-  id: number;
-  type: LedgerType;
+// One row of fn_wallet_transactions (0026): a search or reveal run's charges
+// summed into one line, with a balance that follows from the row before it.
+// credit_ledger.balance_after can't be shown directly: it records the balance
+// while a batch's credits were still on hold, so visible rows don't add up.
+interface WalletRow {
+  id: string;
+  type: "deduct" | "purchase" | "promo_grant" | "admin_adjustment" | "expiry";
   amount: number;
-  reference_id: string | null;
-  reason_code: string | null;
-  balance_after: number;
+  entries: number;
+  run_type: string | null;
   created_at: string;
+  balance_after: number;
 }
 
-type Direction = "credit" | "debit";
-type Filter = "all" | Direction;
+type Filter = "all" | "credit" | "debit";
 
 const PAGE_SIZE = 20;
 
@@ -45,18 +42,12 @@ const RUN_TYPE_LABELS: Record<string, string> = {
   email_template: "Email template",
 };
 
-function directionOf(row: LedgerRow): Direction {
-  if (row.type === "deduct" || row.type === "expiry") return "debit";
-  if (row.type === "admin_adjustment") return row.amount < 0 ? "debit" : "credit";
-  return "credit";
-}
-
-function describe(row: LedgerRow, runTypeByRunId: Map<string, string>): string {
-  if (row.type === "deduct") {
-    const runType = row.reference_id ? runTypeByRunId.get(row.reference_id) : undefined;
-    return runType && RUN_TYPE_LABELS[runType] ? RUN_TYPE_LABELS[runType] : "Credits used";
-  }
+function describe(row: WalletRow): string {
   switch (row.type) {
+    case "deduct": {
+      const label = (row.run_type && RUN_TYPE_LABELS[row.run_type]) || "Credits used";
+      return row.entries > 1 ? `${label} (${row.entries} found)` : label;
+    }
     case "purchase":
       return "Monthly plan purchase";
     case "promo_grant":
@@ -71,8 +62,7 @@ function describe(row: LedgerRow, runTypeByRunId: Map<string, string>): string {
 export default function WalletPage() {
   const { user } = useAuth();
   const [wallet, setWallet] = useState<Wallet | null>(null);
-  const [rows, setRows] = useState<LedgerRow[]>([]);
-  const [runTypeByRunId, setRunTypeByRunId] = useState<Map<string, string>>(new Map());
+  const [rows, setRows] = useState<WalletRow[]>([]);
   const [page, setPage] = useState(0);
   const [hasNextPage, setHasNextPage] = useState(false);
   const [filter, setFilter] = useState<Filter>("all");
@@ -105,44 +95,23 @@ export default function WalletPage() {
     let active = true;
     setLoadingRows(true);
 
-    // 'hold' and 'release' are excluded entirely — only a final deduct/expiry or an
-    // actual grant (purchase/promo/admin) is a real transaction to show.
-    const typesForFilter: LedgerType[] =
-      filter === "credit"
-        ? ["purchase", "promo_grant", "admin_adjustment"]
-        : filter === "debit"
-          ? ["deduct", "expiry", "admin_adjustment"]
-          : ["deduct", "expiry", "purchase", "promo_grant", "admin_adjustment"];
-
+    // One extra row tells us whether a next page exists.
     supabase
-      .from("credit_ledger")
-      .select("id, type, amount, reference_id, reason_code, balance_after, created_at")
-      .eq("user_id", user.id)
-      .in("type", typesForFilter)
-      .order("created_at", { ascending: false })
-      .range(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE)
-      .then(async ({ data, error: err }) => {
+      .rpc("fn_wallet_transactions", {
+        p_direction: filter,
+        p_limit: PAGE_SIZE + 1,
+        p_offset: page * PAGE_SIZE,
+      })
+      .then(({ data, error: err }) => {
         if (!active) return;
         if (err) {
           setError(err.message);
           setLoadingRows(false);
           return;
         }
-        const fetched = (data ?? []) as LedgerRow[];
-        const filtered = fetched.filter((row) => filter === "all" || directionOf(row) === filter);
-        const pageRows = filtered.slice(0, PAGE_SIZE);
-
-        const runIds = [...new Set(pageRows.filter((r) => r.type === "deduct" && r.reference_id).map((r) => r.reference_id as string))];
-        let map = new Map<string, string>();
-        if (runIds.length > 0) {
-          const { data: runs } = await supabase.from("enrichment_runs").select("id, run_type").in("id", runIds);
-          map = new Map((runs ?? []).map((r) => [r.id as string, r.run_type as string]));
-        }
-
-        if (!active) return;
+        const fetched = (data ?? []) as WalletRow[];
         setHasNextPage(fetched.length > PAGE_SIZE);
-        setRows(pageRows);
-        setRunTypeByRunId(map);
+        setRows(fetched.slice(0, PAGE_SIZE));
         setLoadingRows(false);
       });
 
@@ -263,6 +232,12 @@ export default function WalletPage() {
               </ButtonGroup>
             </div>
 
+            {(wallet?.held_balance ?? 0) > 0 && (
+              <p className="text-body-secondary small">
+                Balance after includes {wallet?.held_balance} credits held for work in progress.
+              </p>
+            )}
+
             {loadingRows ? (
               <div className="text-center py-4">
                 <Spinner animation="border" size="sm" />
@@ -283,20 +258,15 @@ export default function WalletPage() {
                   </thead>
                   <tbody>
                     {rows.map((row) => {
-                      const direction = directionOf(row);
-                      const signedAmount = direction === "debit" ? -Math.abs(row.amount) : Math.abs(row.amount);
+                      const isCredit = row.amount >= 0;
                       return (
                         <tr key={row.id}>
                           <td>{new Date(row.created_at).toLocaleString()}</td>
                           <td>
-                            <Badge bg={direction === "credit" ? "success" : "danger"}>
-                              {direction === "credit" ? "Credit" : "Debit"}
-                            </Badge>
+                            <Badge bg={isCredit ? "success" : "danger"}>{isCredit ? "Credit" : "Debit"}</Badge>
                           </td>
-                          <td>{describe(row, runTypeByRunId)}</td>
-                          <td className="text-end">
-                            {signedAmount > 0 ? `+${signedAmount}` : signedAmount}
-                          </td>
+                          <td>{describe(row)}</td>
+                          <td className="text-end">{row.amount > 0 ? `+${row.amount}` : row.amount}</td>
                           <td className="text-end">{row.balance_after}</td>
                         </tr>
                       );

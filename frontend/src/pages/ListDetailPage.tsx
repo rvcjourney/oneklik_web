@@ -30,13 +30,41 @@ const COMPANY_COLUMNS = ["Company", "Website", "Location", "Industry", "Headcoun
 const PEOPLE_COLUMNS = [
   "FULL NAME",
   "JOB POSITION",
-  "COMPANY NAME",
+  "USER SOCIAL",
+  "COUNTRY",
   "LOCATION",
   "INDUSTRY",
-  "USER SOCIAL",
+  "COMPANY NAME",
+  "COMPANY URL",
+  "COMPANY SOCIAL LINK",
+  "COMPANY SIZE",
+  "COMPANY COUNTRY",
+  "COMPANY LOCATION",
+  "COMPANY STATE",
+  "COMPANY CITY",
   "Email",
   "Phone",
 ];
+
+const PROFILE_LINK_COLUMNS = new Set(["LinkedIn", "USER SOCIAL", "COMPANY SOCIAL LINK"]);
+const WEBSITE_COLUMNS = new Set(["Website", "COMPANY URL"]);
+
+// Same presentation as the search result tables: profile links read "View",
+// a website stays readable as its own address. Values come from data
+// providers, so only http(s) URLs ever become a link.
+function ListCell({ col, value }: { col: string; value: unknown }) {
+  const text = value === null || value === undefined ? "" : String(value).trim();
+  const isProfile = PROFILE_LINK_COLUMNS.has(col);
+  if (!text || (!isProfile && !WEBSITE_COLUMNS.has(col))) return <>{text}</>;
+
+  const href = /^[a-z][a-z0-9+.-]*:/i.test(text) ? text : `https://${text}`;
+  if (!/^https?:\/\//i.test(href)) return <>{text}</>;
+  return (
+    <a href={href} target="_blank" rel="noreferrer" title={text}>
+      {isProfile ? "View" : text}
+    </a>
+  );
+}
 
 interface RevealResult {
   updated_count: number;
@@ -354,8 +382,8 @@ export default function ListDetailPage() {
                               </Badge>
                             </td>
                             {columns.map((col) => (
-                              <td key={col} className="text-truncate" style={{ maxWidth: 200 }}>
-                                {item.data[col] ?? ""}
+                              <td key={col} className="full-text-cell">
+                                <ListCell col={col} value={item.data[col]} />
                               </td>
                             ))}
                           </tr>

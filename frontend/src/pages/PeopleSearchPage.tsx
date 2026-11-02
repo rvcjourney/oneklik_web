@@ -169,6 +169,15 @@ export default function PeopleSearchPage() {
     setLocations([]);
     setCountPerCompany(10);
     setError(null);
+    setPeople([]);
+    setHasSearched(false);
+    setSelected(new Set());
+    setNotFoundEmailRows(new Set());
+    setNotFoundPhoneRows(new Set());
+    setSaved(false);
+    setAiSummary(null);
+    setPrefillNotice(null);
+    setRevealNotice(null);
   }
 
   async function handleSearch(e: FormEvent) {
@@ -193,6 +202,7 @@ export default function PeopleSearchPage() {
       });
       setPeople(result.people);
       setHasSearched(true);
+      setSelected(new Set());
       setNotFoundEmailRows(new Set());
       setNotFoundPhoneRows(new Set());
     } catch (err) {
@@ -208,8 +218,11 @@ export default function PeopleSearchPage() {
     setShowSaveModal(true);
   }
 
+  // Ticked rows when there are any, otherwise the whole result set.
+  const rowsToSave = selected.size > 0 ? people.filter((_, i) => selected.has(i)) : people;
+
   async function handleSaveList() {
-    if (!user || people.length === 0) return;
+    if (!user || rowsToSave.length === 0) return;
     setSaving(true);
     setSaveError(null);
     try {
@@ -220,7 +233,7 @@ export default function PeopleSearchPage() {
         .single();
       if (listError || !list) throw new Error(listError?.message || "Could not create list");
 
-      const rows = people.map((p) => ({
+      const rows = rowsToSave.map((p) => ({
         list_id: list.id,
         user_id: user.id,
         data: p,
@@ -375,7 +388,7 @@ export default function PeopleSearchPage() {
                 <div className="d-flex justify-content-between align-items-center mb-3">
                   <span className="fw-semibold small text-uppercase text-primary">Filters</span>
                   <div className="d-flex align-items-center gap-2">
-                    <Button size="sm" variant="outline-secondary" onClick={handleClearFilters}>
+                    <Button size="sm" variant="outline-secondary" onClick={handleClearFilters} disabled={loading || revealBusy}>
                       Clear
                     </Button>
                   </div>
@@ -493,7 +506,7 @@ export default function PeopleSearchPage() {
                     )}
                     {people.length > 0 && (
                       <Button size="sm" variant="outline-primary" onClick={openSaveModal}>
-                        Save to list
+                        {selected.size > 0 ? `Save selected (${selected.size})` : `Save all (${people.length})`}
                       </Button>
                     )}
                   </div>
@@ -589,7 +602,7 @@ export default function PeopleSearchPage() {
                               />
                             </td>
                             <td className="fw-semibold">{p["FULL NAME"]}</td>
-                            <td className="text-truncate" style={{ maxWidth: 180 }}>
+                            <td className="full-text-cell">
                               {p["JOB POSITION"]}
                             </td>
                             <td>
@@ -600,7 +613,7 @@ export default function PeopleSearchPage() {
                               )}
                             </td>
                             <td>{p.COUNTRY}</td>
-                            <td className="text-truncate" style={{ maxWidth: 180 }}>
+                            <td className="full-text-cell">
                               {p.LOCATION}
                             </td>
                             <td>{p.INDUSTRY}</td>
@@ -621,7 +634,7 @@ export default function PeopleSearchPage() {
                             </td>
                             <td>{p["COMPANY SIZE"]}</td>
                             <td>{p["COMPANY COUNTRY"]}</td>
-                            <td className="text-truncate" style={{ maxWidth: 180 }}>
+                            <td className="full-text-cell">
                               {p["COMPANY LOCATION"]}
                             </td>
                             <td>{p["COMPANY STATE"]}</td>
@@ -679,6 +692,9 @@ export default function PeopleSearchPage() {
         </Modal.Header>
         <Modal.Body>
           {saveError && <Alert variant="danger">{saveError}</Alert>}
+          <p className="small text-body-secondary">
+            {rowsToSave.length} {rowsToSave.length === 1 ? "person" : "people"} will be saved.
+          </p>
           <Form.Group>
             <Form.Label>List name</Form.Label>
             <Form.Control value={listName} onChange={(e) => setListName(e.target.value)} />

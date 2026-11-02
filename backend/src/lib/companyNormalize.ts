@@ -12,6 +12,8 @@ function pick(row: Record<string, unknown>, ...keys: string[]): string {
   for (const key of keys) {
     const value = row[key];
     if (typeof value === "string" && value.trim()) return value.trim();
+    // n8n sends HEADCOUNT as a number, e.g. 313.
+    if (typeof value === "number" && Number.isFinite(value)) return String(value);
   }
   return "";
 }

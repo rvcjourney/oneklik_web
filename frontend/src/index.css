@@ -1677,3 +1677,11 @@ label.text-uppercase,
     display: none;
   }
 }
+
+/* Result and saved-list tables show every value in full: long addresses wrap
+   inside the cell, and a wide table scrolls sideways in .table-responsive. */
+.full-text-cell {
+  min-width: 130px;
+  white-space: normal;
+  overflow-wrap: break-word;
+}
