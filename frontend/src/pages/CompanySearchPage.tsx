@@ -18,6 +18,7 @@ import {
 import { ExclamationTriangleFill, Search } from "react-bootstrap-icons";
 import AppLayout from "../components/AppLayout";
 import ListNameField from "../components/ListNameField";
+import NotesList from "../components/NotesList";
 import TagInput from "../components/TagInput";
 import ClampedNumberInput from "../components/ClampedNumberInput";
 import AiSearchSummary, { type AiSearchHandoff, type AiSearchSummaryData } from "../components/AiSearchSummary";
@@ -89,6 +90,7 @@ interface Company {
   Headcount: string;
   Phone: string;
   LinkedIn: string;
+  Notes?: string[];
 }
 
 function creditsForCount(count: number): number {
@@ -121,6 +123,8 @@ export default function CompanySearchPage() {
   const [saved, setSaved] = useState(false);
 
   const canSearch = industries.length > 0 || locations.length > 0;
+  // Only intent-search rows carry notes; the column appears just for them.
+  const hasNotes = companies.some((c) => (c.Notes?.length ?? 0) > 0);
 
   // Results handed over from the AI Search page (already searched and
   // billed there): show them, then clear the router state so back/refresh
@@ -408,6 +412,7 @@ export default function CompanySearchPage() {
                           <th>Headcount</th>
                           <th>Phone</th>
                           <th>LinkedIn</th>
+                          {hasNotes && <th>Notes</th>}
                         </tr>
                       </thead>
                       <tbody>
@@ -449,6 +454,11 @@ export default function CompanySearchPage() {
                                 </a>
                               )}
                             </td>
+                            {hasNotes && (
+                              <td>
+                                <NotesList notes={c.Notes} />
+                              </td>
+                            )}
                           </tr>
                         ))}
                       </tbody>

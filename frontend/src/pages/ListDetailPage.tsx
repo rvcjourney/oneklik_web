@@ -4,6 +4,7 @@ import { Alert, Badge, Button, Card, Container, Modal, Spinner } from "react-boo
 import { ArrowLeft } from "react-bootstrap-icons";
 import AppLayout from "../components/AppLayout";
 import ListNameField from "../components/ListNameField";
+import NotesList from "../components/NotesList";
 import { supabase } from "../lib/supabaseClient";
 import { apiPost } from "../lib/api";
 import { downloadCsv } from "../lib/csv";
@@ -54,6 +55,7 @@ const WEBSITE_COLUMNS = new Set(["Website", "COMPANY URL"]);
 // a website stays readable as its own address. Values come from data
 // providers, so only http(s) URLs ever become a link.
 function ListCell({ col, value }: { col: string; value: unknown }) {
+  if (Array.isArray(value)) return <NotesList notes={value.filter((v): v is string => typeof v === "string")} />;
   const text = value === null || value === undefined ? "" : String(value).trim();
   const isProfile = PROFILE_LINK_COLUMNS.has(col);
   if (!text || (!isProfile && !WEBSITE_COLUMNS.has(col))) return <>{text}</>;
@@ -256,7 +258,10 @@ export default function ListDetailPage() {
     }
   }
 
-  const columns = list?.kind === "people" ? PEOPLE_COLUMNS : COMPANY_COLUMNS;
+  // Company lists saved from an intent search also carry Notes.
+  const hasNotes =
+    list?.kind !== "people" && items.some((i) => Array.isArray((i.data as Record<string, unknown>).Notes));
+  const columns = list?.kind === "people" ? PEOPLE_COLUMNS : hasNotes ? [...COMPANY_COLUMNS, "Notes"] : COMPANY_COLUMNS;
   const isPeopleList = list?.kind === "people";
 
   return (

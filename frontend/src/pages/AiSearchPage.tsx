@@ -44,6 +44,25 @@ const PROGRESS_STEPS = [
   { label: "Finding people at those companies, if you asked for them", afterMs: 11000 },
 ];
 
+// Intent mode: the sentence goes to the intent-search workflow, which returns
+// companies only, so its results always open on Company Search.
+type Mode = "ai" | "intent";
+
+const INTENT_STEPS = [
+  { label: "Reading your intent", afterMs: 0 },
+  { label: "Finding companies that match it", afterMs: 4000 },
+];
+
+// The intent workflow finds companies by upcoming projects (new plants,
+// expansions, project cost and status), so the examples ask for those.
+const INTENT_EXAMPLES = [
+  "Upcoming 10 Industrial Companies in Pune",
+  "Companies building new manufacturing plants in Gujarat",
+  "Automotive companies expanding production capacity in India",
+  "Upcoming warehouse and logistics projects in Maharashtra",
+  "Pharma companies setting up new facilities in Hyderabad",
+];
+
 const RECENT_KEY = "aiSearch.recent";
 const MAX_RECENT = 5;
 
@@ -81,6 +100,8 @@ interface AiSearchResponse {
 export default function AiSearchPage() {
   const navigate = useNavigate();
   const [sentence, setSentence] = useSessionStorageState("aiSearch.sentence", "");
+  const [mode, setMode] = useSessionStorageState<Mode>("aiSearch.mode", "ai");
+  const steps = mode === "intent" ? INTENT_STEPS : PROGRESS_STEPS;
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [step, setStep] = useState(0);
@@ -89,8 +110,10 @@ export default function AiSearchPage() {
   useEffect(() => {
     if (!loading) return;
     setStep(0);
-    const timers = PROGRESS_STEPS.slice(1).map((s, i) => window.setTimeout(() => setStep(i + 1), s.afterMs));
+    const timers = steps.slice(1).map((s, i) => window.setTimeout(() => setStep(i + 1), s.afterMs));
     return () => timers.forEach((t) => window.clearTimeout(t));
+    // steps only changes with mode, and the toggle is disabled while loading.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loading]);
 
   function rememberSearch(text: string) {
@@ -110,6 +133,10 @@ export default function AiSearchPage() {
     setLoading(true);
     setError(null);
     rememberSearch(text);
+    if (mode === "intent") {
+      await runIntentSearch(text);
+      return;
+    }
     try {
       const result = await apiPost<AiSearchResponse>("/api/hv/ai-search", { sentence: text });
       const summary: AiSearchSummaryData = { sentence: text, filters: result.filters, notes: result.notes };
@@ -119,6 +146,28 @@ export default function AiSearchPage() {
       navigate(result.target === "people" ? "/people" : "/search", { state });
     } catch (err) {
       setError(err instanceof Error ? err.message : "AI search failed");
+      setLoading(false);
+    }
+  }
+
+  async function runIntentSearch(text: string) {
+    try {
+      const result = await apiPost<{ companies: unknown[] }>("/api/hv/intent-search", { sentence: text });
+      if (result.companies.length === 0) {
+        // Nothing was charged; staying here lets the user rephrase.
+        setError("No companies matched that intent. Try describing it differently. No credits were charged.");
+        setLoading(false);
+        return;
+      }
+      const summary: AiSearchSummaryData = {
+        sentence: text,
+        filters: { companies: [], industries: [], locations: [], company_size: [], job_titles: [] },
+        notes: [`Intent search: "${text}"`],
+      };
+      const state: AiSearchHandoff<unknown> = { aiResult: { rows: result.companies, summary } };
+      navigate("/search", { state });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Intent search failed");
       setLoading(false);
     }
   }
@@ -149,6 +198,27 @@ export default function AiSearchPage() {
           </p>
         </header>
 
+        <div className="ai-search-mode btn-group" role="group" aria-label="Search mode">
+          <Button
+            size="sm"
+            variant={mode === "ai" ? "primary" : "outline-primary"}
+            aria-pressed={mode === "ai"}
+            disabled={loading}
+            onClick={() => setMode("ai")}
+          >
+            <Stars className="me-1" /> AI Search
+          </Button>
+          <Button
+            size="sm"
+            variant={mode === "intent" ? "primary" : "outline-primary"}
+            aria-pressed={mode === "intent"}
+            disabled={loading}
+            onClick={() => setMode("intent")}
+          >
+            <Building className="me-1" /> Intent based Search
+          </Button>
+        </div>
+
         <form onSubmit={handleSubmit} className={`ai-search-composer${loading ? " is-loading" : ""}`}>
           <label htmlFor="aiSearchSentence" className="visually-hidden">
             Describe what you're looking for
@@ -158,7 +228,11 @@ export default function AiSearchPage() {
             className="ai-search-input"
             rows={4}
             maxLength={MAX_LENGTH}
-            placeholder="e.g. Clinic owners in Mumbai, or 100 UK construction companies with their decision-maker"
+            placeholder={
+              mode === "intent"
+                ? "e.g. Upcoming 10 Industrial Companies in Pune"
+                : "e.g. Clinic owners in Mumbai, or 100 UK construction companies with their decision-maker"
+            }
             value={sentence}
             onChange={(e) => setSentence(e.target.value)}
             onKeyDown={handleKeyDown}
@@ -198,7 +272,7 @@ export default function AiSearchPage() {
 
         {loading ? (
           <ol className="ai-search-progress" aria-live="polite">
-            {PROGRESS_STEPS.map((s, i) => (
+            {steps.map((s, i) => (
               <li key={s.label} className={i < step ? "is-done" : i === step ? "is-active" : ""}>
                 <span className="ai-search-progress-dot">
                   {i < step ? <CheckCircleFill size={16} /> : i === step ? <Spinner size="sm" /> : null}
@@ -235,6 +309,15 @@ export default function AiSearchPage() {
               <div className="ai-search-section-head">
                 <span>Try an example</span>
               </div>
+              {mode === "intent" ? (
+                <div className="ai-search-chips">
+                  {INTENT_EXAMPLES.map((ex) => (
+                    <button key={ex} type="button" className="ai-search-chip" onClick={() => setSentence(ex)}>
+                      {ex}
+                    </button>
+                  ))}
+                </div>
+              ) : (
               <div className="ai-search-examples">
                 <div>
                   <div className="ai-search-example-label">
@@ -261,6 +344,7 @@ export default function AiSearchPage() {
                   </div>
                 </div>
               </div>
+              )}
             </section>
 
             <section className="ai-search-info">

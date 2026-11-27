@@ -1,5 +1,5 @@
 function escapeCsvField(value: unknown): string {
-  const str = value == null ? "" : String(value);
+  const str = value == null ? "" : Array.isArray(value) ? value.join("\n") : String(value);
   if (/[",\n]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`;
   }
@@ -8,7 +8,9 @@ function escapeCsvField(value: unknown): string {
 
 export function toCsv(rows: Record<string, unknown>[]): string {
   if (rows.length === 0) return "";
-  const columns = Object.keys(rows[0]);
+  // Every row's keys, in first-seen order: a column some rows lack (Notes on
+  // intent-search companies) still gets exported.
+  const columns = Array.from(new Set(rows.flatMap((row) => Object.keys(row))));
   const header = columns.map(escapeCsvField).join(",");
   const lines = rows.map((row) => columns.map((col) => escapeCsvField(row[col])).join(","));
   return [header, ...lines].join("\r\n");

@@ -6,6 +6,8 @@ export interface Company {
   Headcount: string;
   Phone: string;
   LinkedIn: string;
+  /** Intent search only: project details, one line each. */
+  Notes?: string[];
 }
 
 function pick(row: Record<string, unknown>, ...keys: string[]): string {
@@ -29,7 +31,19 @@ export function normalizeCompany(row: Record<string, unknown>): Company {
     Headcount: pick(row, "Headcount", "HEADCOUNT", "headcount"),
     Phone: pick(row, "Phone", "PHONE", "phone"),
     LinkedIn: pick(row, "LinkedIn", "LINKEDIN", "linkedin"),
+    ...notesOf(row),
   };
+}
+
+// Only the intent-search workflow sends NOTES (a list of lines). Left off the
+// object entirely when absent, so other searches' rows are unchanged.
+function notesOf(row: Record<string, unknown>): { Notes?: string[] } {
+  const raw = row.NOTES ?? row.Notes ?? row.notes;
+  const notes = (Array.isArray(raw) ? raw : typeof raw === "string" ? [raw] : [])
+    .filter((n): n is string => typeof n === "string")
+    .map((n) => n.trim())
+    .filter(Boolean);
+  return notes.length > 0 ? { Notes: notes } : {};
 }
 
 export function extractRows(data: unknown): unknown[] {

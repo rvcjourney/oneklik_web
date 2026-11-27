@@ -1685,3 +1685,21 @@ label.text-uppercase,
   white-space: normal;
   overflow-wrap: break-word;
 }
+
+/* AI Search / Intent toggle, top left above the search box. */
+.ai-search-mode {
+  margin-bottom: 0.625rem;
+}
+
+/* Intent-search notes in Company Search and saved lists: full text, wrapped. */
+.company-notes {
+  min-width: 320px;
+  margin: 0;
+  padding-left: 1rem;
+  font-size: 0.8125rem;
+  white-space: normal;
+}
+
+.company-notes li + li {
+  margin-top: 0.125rem;
+}
