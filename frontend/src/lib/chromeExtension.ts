@@ -7,12 +7,12 @@
 // release, which is what makes the immutable cache header in nginx.conf safe.
 // Never overwrite an existing quickicp-extension-X.Y.Z.zip in place.
 export const CHROME_EXTENSION = {
-  version: "1.3.0",
-  fileName: "quickicp-extension-1.3.0.zip",
-  downloadPath: "/extension/quickicp-extension-1.3.0.zip",
+  version: "1.3.1",
+  fileName: "quickicp-extension-1.3.1.zip",
+  downloadPath: "/extension/quickicp-extension-1.3.1.zip",
   // Folder the user gets after extracting — named in the install steps because
   // pointing "Load unpacked" at the wrong directory is the #1 install failure.
-  folderName: "quickicp-extension-1.3.0",
+  folderName: "quickicp-extension-1.3.1",
   sizeLabel: "151 KB",
   // From the extension's own manifest.json ("minimum_chrome_version").
   minChromeVersion: 116,
