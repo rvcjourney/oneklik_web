@@ -7,7 +7,7 @@ services:
     env_file:
       - ./backend/.env
     ports:
-      - "4013:4000"
+      - "4019:4000"
     networks:
       - oneklik_net
 
@@ -25,7 +25,7 @@ services:
     depends_on:
       - backend
     ports:
-      - "4012:80"
+      - "4014:80"
     networks:
       - oneklik_net
 

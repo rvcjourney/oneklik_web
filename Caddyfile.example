@@ -7,5 +7,5 @@
 # to know about one upstream: the frontend's published port.
 
 oneklik.example.com {
-    reverse_proxy localhost:4012
+    reverse_proxy localhost:4014
 }
