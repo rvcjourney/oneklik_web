@@ -2,7 +2,7 @@ services:
   backend:
     build:
       context: ./backend
-    container_name: oneklik-backend
+    container_name: quickicp-backend
     restart: unless-stopped
     env_file:
       - ./backend/.env
@@ -20,7 +20,7 @@ services:
         VITE_API_BASE_URL: ""
         VITE_SUPPORT_EMAIL: ${VITE_SUPPORT_EMAIL:-}
         VITE_REVEAL_BATCH_SIZE: ${VITE_REVEAL_BATCH_SIZE:-50}
-    container_name: oneklik-frontend
+    container_name: quickicp-frontend
     restart: unless-stopped
     depends_on:
       - backend
