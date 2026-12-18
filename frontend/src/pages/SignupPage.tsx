@@ -3,7 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { Alert, Button, Card, Form } from "react-bootstrap";
 import { supabase } from "../lib/supabaseClient";
 import { authErrorMessage } from "../lib/authErrorMessage";
-import { isPersonalEmail } from "../lib/personalEmailDomains";
+import { BLOCK_PERSONAL_EMAIL, isPersonalEmail } from "../lib/personalEmailDomains";
 import AuthLayout from "../components/AuthLayout";
 
 export default function SignupPage() {
@@ -16,7 +16,7 @@ export default function SignupPage() {
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
-    if (isPersonalEmail(email)) {
+    if (BLOCK_PERSONAL_EMAIL && isPersonalEmail(email)) {
       setError("Please sign up with your work email address.");
       return;
     }
@@ -46,7 +46,7 @@ export default function SignupPage() {
           {error && <Alert variant="danger">{error}</Alert>}
           <Form onSubmit={handleSubmit}>
             <Form.Group className="mb-3" controlId="signupEmail">
-              <Form.Label>Work email</Form.Label>
+              <Form.Label>{BLOCK_PERSONAL_EMAIL ? "Work email" : "Email"}</Form.Label>
               <Form.Control
                 type="email"
                 autoComplete="email"

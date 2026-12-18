@@ -27,7 +27,7 @@ A step-by-step guide to using every part of One-Klik.
 
 ### Creating an account
 
-1. Go to the sign-up page and enter your work email and a password (at least 8 characters).
+1. Go to the sign-up page and enter your email and a password (at least 8 characters).
 2. You can also sign up with **Continue with Google** instead.
 3. After signing up, check your inbox for a confirmation email. It contains two ways to confirm:
    - Click the **Confirm email address** button, or
